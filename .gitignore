@@ -1,0 +1,16 @@
+__pycache__/
+.pytest_cache/
+.venv/
+*.pyc
+*.log
+*.tsbuildinfo
+node_modules/
+.next/
+dist/
+build/
+.env
+.env.*
+!.env.example
+.env.local
+backend/.data/
+backend/app/data/cedict.txt

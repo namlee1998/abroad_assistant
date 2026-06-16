@@ -1,0 +1,92 @@
+x-backend-environment: &backend-environment
+  ABOARD_DATABASE_URL: postgresql://${POSTGRES_USER:-aboard}:${POSTGRES_PASSWORD:-aboard_local_password}@postgres:5432/${POSTGRES_DB:-aboard}
+  ABOARD_FLIGHTS_FETCH_MODE: ${ABOARD_FLIGHTS_FETCH_MODE:-common}
+
+services:
+  backend:
+    build:
+      context: ./backend
+    env_file:
+      - ./backend/.env
+    environment:
+      <<: *backend-environment
+      ABOARD_ALLOWED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      ABOARD_COOKIE_SECURE: "0"
+      ABOARD_ADMIN_API_TOKENS: ${ABOARD_ADMIN_API_TOKENS:-local-dev-admin-token}
+      ABOARD_INLINE_JOBS: "0"
+      ABOARD_RATE_LIMIT_REQUESTS: "120"
+      ABOARD_RATE_LIMIT_WINDOW_SECONDS: "60"
+      ABOARD_MAX_BODY_BYTES: "1000000"
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/ready', timeout=5).read()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_BASE_URL: http://backend:8000
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: http://backend:8000
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  worker:
+    build:
+      context: ./backend
+    command: ["python", "-m", "app.worker"]
+    env_file:
+      - ./backend/.env
+    environment:
+      <<: *backend-environment
+      ABOARD_WORKER_LISTEN: "1"
+      ABOARD_WORKER_NOTIFY_TIMEOUT: "30"
+      ABOARD_WORKER_LISTEN_RETRY_SECONDS: "5"
+      ABOARD_WORKER_POLL_MIN_SECONDS: "0.25"
+      ABOARD_WORKER_POLL_MAX_SECONDS: "8.0"
+      ABOARD_JOB_STALE_MINUTES: "30"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-aboard}
+      POSTGRES_USER: ${POSTGRES_USER:-aboard}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aboard_local_password}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+    volumes:
+      - aboard_postgres:/var/lib/postgresql/data
+      - ./backend/db/schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+
+volumes:
+  aboard_postgres:
